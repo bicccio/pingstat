@@ -18,27 +18,63 @@ def color(text, code):
     return f"\033[{code}m{text}\033[0m" if USE_COLOR else text
 
 
-def display(last, sent, received, stats, window):
+def update_graph(history, sequence, latency):
+    # ICMP sequence numbers wrap at 65536. A late reply updates its original slot.
+    if history:
+        distance = (sequence - history[-1][0] + 32768) % 65536 - 32768
+        if distance <= 0:
+            if -distance < len(history):
+                history[distance - 1] = (sequence, latency)
+            return
+        for offset in range(min(distance - 1, history.maxlen - 1), 0, -1):
+            history.append(((sequence - offset) % 65536, None))
+    history.append((sequence, latency))
+
+
+def graph(history):
+    bars = "▁▂▃▄▅▆▇█"
+    peak = max((ms for _, ms in history if ms is not None), default=0)
+    return "".join(
+        color("×", 91) if ms is None else color(bars[round(7 * ms / peak) if peak else 0], 96)
+        for _, ms in history
+    )
+
+
+def display(last, sent, received, stats, window, history):
     lost = max(0, sent - received)
     percent = lost / sent if sent else 0
     minimum, average, maximum = stats
-    fields = [color(f"last {last}", 91 if last == "timeout" else 96)]
+    compact = history and sys.stdout.isatty() and os.get_terminal_size().columns < 100
+    if compact:
+        if last.endswith(" ms"):
+            last = f"{float(last[:-3]):.1f}"
+        minimum, average, maximum = (
+            f"{float(value):.1f}" if value != "-" else value for value in stats
+        )
+    fields = [color(f"last {last}", 91 if last == "timeout" else 97)]
     if window:
         fields.append(color(window, 95))
-    fields.extend([
+    timings = [
         color(f"min {minimum}", 94),
         color(f"avg {average}", 92),
         color(f"max {maximum} ms", 93),
-        color(f"lost {lost} ({percent:.1%})", 91),
-    ])
-    line = color(" | ", 90).join(fields)
+    ]
+    if compact:
+        fields.append(" ".join(timings))
+    else:
+        fields.extend(timings)
+    fields.append(color(f"lost {lost} ({percent:.1%})", 91))
+    line = (" " if compact else color(" | ", 90)).join(fields)
+    if history:
+        line += color(" | ", 90) + graph(history)
     print(f"\r\033[K{line}", end="", flush=True)
 
 
-def monitor(process, window):
+def monitor(process, window, show_graph):
     last = "-"
     stats = ("-", "-", "-")
     recent = deque()
+    history = deque(maxlen=20) if show_graph else None
     previous = (0, 0)
     label = f"window {window:g}s" if window else ""
     for line in process.stdout:
@@ -48,6 +84,10 @@ def monitor(process, window):
         reply = re.search(r"\btime=([\d.]+) ms", line)
         if reply or line.startswith("Request timeout for icmp_seq"):
             last = f"{reply[1]} ms" if reply else "timeout"
+            if history is not None:
+                seq = re.search(r"icmp_seq[= ](\d+)", line)
+                if seq:
+                    update_graph(history, int(seq[1]), float(reply[1]) if reply else None)
             process.send_signal(signal.SIGINFO)
             continue
 
@@ -72,7 +112,7 @@ def monitor(process, window):
             times = re.findall(r"([\d.]+) (?:min|avg|max)", line)
             if times:
                 stats = times
-        display(last, sent, received, stats, label)
+        display(last, sent, received, stats, label, history)
 
 
 def main():
@@ -86,6 +126,7 @@ def main():
         "-w", "--window", type=float, metavar="SECONDS",
         help="rolling statistics window in seconds (default: entire session)",
     )
+    parser.add_argument("-g", "--graph", action="store_true", help="show the last 20 pings as a graph")
     args = parser.parse_args()
     if not math.isfinite(args.interval) or args.interval <= 0:
         parser.error("--interval must be a positive finite number")
@@ -101,7 +142,7 @@ def main():
         except OSError:
             sys.exit("pingstat: Unable to start the network probe.")
         try:
-            error = monitor(process, args.window)
+            error = monitor(process, args.window, args.graph)
         finally:
             process.terminate()
             process.wait()
