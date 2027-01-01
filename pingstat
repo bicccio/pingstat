@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Live IPv4 ping statistics on macOS."""
+
+import argparse
+import math
+import re
+import signal
+import subprocess
+import sys
+import time
+from collections import deque
+
+
+def display(last, sent, received, stats, window):
+    lost = max(0, sent - received)
+    percent = lost / sent if sent else 0
+    minimum, average, maximum = stats
+    line = (
+        f"last {last}{window} | min {minimum} avg {average} "
+        f"max {maximum} ms | lost {lost} ({percent:.1%})"
+    )
+    print(f"\r\033[K{line}", end="", flush=True)
+
+
+def monitor(process, window):
+    last = "-"
+    stats = ("-", "-", "-")
+    recent = deque()
+    previous = (0, 0)
+    label = f" | window {window:g}s" if window else ""
+    for line in process.stdout:
+        line = line.strip()
+        if line.startswith("ping: "):
+            return "pingstat: " + line.removeprefix("ping: ")
+        reply = re.search(r"\btime=([\d.]+) ms", line)
+        if reply or line.startswith("Request timeout for icmp_seq"):
+            last = f"{reply[1]} ms" if reply else "timeout"
+            process.send_signal(signal.SIGINFO)
+            continue
+
+        status = re.match(r"(\d+)/(\d+) packets received", line)
+        if not status:
+            continue
+        received, sent = map(int, status.groups())
+        if window:
+            now = time.monotonic()
+            recent.append((now, sent, received, last))
+            while recent and now - recent[0][0] >= window:
+                _, old_sent, old_received, _ = recent.popleft()
+                previous = (old_sent, old_received)
+            sent -= previous[0]
+            received -= previous[1]
+            samples = [float(item[3].split()[0]) for item in recent if item[3].endswith(" ms")]
+            if samples:
+                stats = tuple(f"{v:.2f}" for v in (min(samples), sum(samples) / len(samples), max(samples)))
+            else:
+                stats = ("-", "-", "-")
+        else:
+            times = re.findall(r"([\d.]+) (?:min|avg|max)", line)
+            if times:
+                stats = times
+        display(last, sent, received, stats, label)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host", nargs="?", default="1.1.1.1", help="IPv4 address or hostname")
+    parser.add_argument(
+        "-i", "--interval", type=float, default=1.0, metavar="SECONDS",
+        help="seconds between pings (default: 1, e.g. 0.5)",
+    )
+    parser.add_argument(
+        "-w", "--window", type=float, metavar="SECONDS",
+        help="rolling statistics window in seconds (default: entire session)",
+    )
+    args = parser.parse_args()
+    if not math.isfinite(args.interval) or args.interval <= 0:
+        parser.error("--interval must be a positive finite number")
+    if args.window is not None and (not math.isfinite(args.window) or args.window <= 0):
+        parser.error("--window must be a positive finite number")
+    command = ["/sbin/ping", "-n", "-i", str(args.interval), args.host]
+    while True:
+        try:
+            process = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, errors="replace", env={"LC_ALL": "C"},
+            )
+        except OSError:
+            sys.exit("pingstat: Unable to start the network probe.")
+        try:
+            error = monitor(process, args.window)
+        finally:
+            process.terminate()
+            process.wait()
+            process.stdout.close()
+        if not error:
+            return
+        if not error.startswith("pingstat: cannot resolve ") and not error.endswith((
+            "Network is down", "Network is unreachable", "No route to host", "Host is down",
+        )):
+            sys.exit(error)
+        print(f"\r\033[K{error} | retrying...", end="", flush=True)
+        time.sleep(args.interval)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print()
