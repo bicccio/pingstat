@@ -3,6 +3,7 @@
 
 import argparse
 import math
+import os
 import re
 import signal
 import subprocess
@@ -10,15 +11,27 @@ import sys
 import time
 from collections import deque
 
+USE_COLOR = sys.stdout.isatty() and not os.getenv("NO_COLOR") and os.getenv("TERM") != "dumb"
+
+
+def color(text, code):
+    return f"\033[{code}m{text}\033[0m" if USE_COLOR else text
+
 
 def display(last, sent, received, stats, window):
     lost = max(0, sent - received)
     percent = lost / sent if sent else 0
     minimum, average, maximum = stats
-    line = (
-        f"last {last}{window} | min {minimum} avg {average} "
-        f"max {maximum} ms | lost {lost} ({percent:.1%})"
-    )
+    fields = [color(f"last {last}", 91 if last == "timeout" else 96)]
+    if window:
+        fields.append(color(window, 95))
+    fields.extend([
+        color(f"min {minimum}", 94),
+        color(f"avg {average}", 92),
+        color(f"max {maximum} ms", 93),
+        color(f"lost {lost} ({percent:.1%})", 91),
+    ])
+    line = color(" | ", 90).join(fields)
     print(f"\r\033[K{line}", end="", flush=True)
 
 
@@ -27,7 +40,7 @@ def monitor(process, window):
     stats = ("-", "-", "-")
     recent = deque()
     previous = (0, 0)
-    label = f" | window {window:g}s" if window else ""
+    label = f"window {window:g}s" if window else ""
     for line in process.stdout:
         line = line.strip()
         if line.startswith("ping: "):
@@ -99,7 +112,7 @@ def main():
             "Network is down", "Network is unreachable", "No route to host", "Host is down",
         )):
             sys.exit(error)
-        print(f"\r\033[K{error} | retrying...", end="", flush=True)
+        print(f"\r\033[K{color(error + ' | retrying...', 93)}", end="", flush=True)
         time.sleep(args.interval)
 
 
