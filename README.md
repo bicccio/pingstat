@@ -6,10 +6,10 @@ Watch latency and packet loss update on a single terminal line.
 
 ## Run it
 
-On macOS with Python 3.9 or later, run the script directly from this directory.
+On macOS with Python 3.9 or later, run the script from this directory. Specify an IPv4 address or hostname for every run.
 
 ```sh
-./pingstat                     # Ping 1.1.1.1 once a second
+./pingstat google.com          # Ping a hostname once a second
 ./pingstat -i 0.5 192.168.1.1  # Ping your router every half second
 ./pingstat -w 60 google.com     # Show the last 60 seconds of statistics
 ```

@@ -77,7 +77,7 @@ def monitor(process, window):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("host", nargs="?", default="1.1.1.1", help="IPv4 address or hostname")
+    parser.add_argument("host", help="IPv4 address or hostname")
     parser.add_argument(
         "-i", "--interval", type=float, default=1.0, metavar="SECONDS",
         help="seconds between pings (default: 1, e.g. 0.5)",
