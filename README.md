@@ -15,7 +15,3 @@ On macOS with Python 3.9 or later, run the script from this directory. Specify a
 ```
 
 Press **Ctrl+C** to stop. By default, statistics cover the entire session. Set `NO_COLOR=1` to disable terminal colors.
-
-## How packet loss works
-
-The script runs one macOS `ping` process and requests its current statistics with `SIGINFO`. The loss count reflects the difference between sent and received packets. A late reply can reduce that count.
